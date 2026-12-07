@@ -126,6 +126,50 @@ async function readCards(page: Page): Promise<Snippet[]> {
   }, SEL);
 }
 
+/** Unwrap Google's /url?q=<target> redirect and drop Google-owned links. */
+function cleanGoogleWebsite(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  let url = raw;
+  if (url.startsWith('/url?') || url.includes('google.com/url?')) {
+    try {
+      url = new URL(url, 'https://www.google.com').searchParams.get('q') ?? '';
+    } catch {
+      return undefined;
+    }
+  }
+  if (!/^https?:\/\//.test(url)) return undefined;
+  try {
+    const u = new URL(url);
+    if (/(^|\.)google\./.test(u.hostname)) return undefined;
+    for (const k of [...u.searchParams.keys()]) {
+      if (/^(utm_|gclid|fbclid|yclid)/i.test(k)) u.searchParams.delete(k);
+    }
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Open a place page and read its website (+ phone) from the detail panel. */
+async function readPlace(page: Page, href: string): Promise<{ website?: string; phoneText?: string }> {
+  const url = href.startsWith('http') ? href : `https://www.google.com${href}`;
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await page
+    .waitForSelector('a[data-item-id="authority"], button[data-item-id^="phone"], button[data-item-id="address"]', {
+      timeout: 10_000,
+    })
+    .catch(() => undefined);
+  const raw = await page.evaluate(() => {
+    const a = document.querySelector('a[data-item-id="authority"]');
+    const ph = document.querySelector('button[data-item-id^="phone"]');
+    return {
+      website: a ? (a.getAttribute('href') as string | null) : null,
+      phoneText: ph ? ((ph.getAttribute('data-item-id') || '') + ' ' + (ph.textContent || '')) : null,
+    };
+  });
+  return { website: cleanGoogleWebsite(raw.website), phoneText: raw.phoneText ?? undefined };
+}
+
 async function scrollFeed(page: Page, want: number, log?: (m: string) => void): Promise<void> {
   const feed = page.locator(SEL.feed).first();
   let last = 0;
@@ -190,8 +234,27 @@ export const googleSource: LeadSource = {
         return;
       }
 
+      // Second tab for place pages, so the results feed stays loaded.
+      const detail = await context.newPage();
+      let withSite = 0;
+
       for (const c of cards) {
         if (params.signal?.aborted || yielded >= params.limit) break;
+
+        // The feed card has no website — open the place page to get it (it's what
+        // email enrichment needs), plus a cleaner phone.
+        let website: string | undefined;
+        let phoneText: string | undefined;
+        if (c.href) {
+          try {
+            ({ website, phoneText } = await readPlace(detail, c.href));
+            if (website) withSite += 1;
+          } catch {
+            /* keep the card data */
+          }
+          await sleep(jitter(400, 900));
+        }
+
         yielded += 1;
         yield finalizeLead(
           {
@@ -199,7 +262,8 @@ export const googleSource: LeadSource = {
             name: c.name!,
             category: c.category,
             // Pull the phone from the card text, validated for this country.
-            phone: extractPhone(c.rawText, params.countryCode),
+            phone: extractPhone(phoneText, params.countryCode) ?? extractPhone(c.rawText, params.countryCode),
+            website,
             address: c.address,
             city: params.city,
             rating: c.rating,
@@ -210,6 +274,7 @@ export const googleSource: LeadSource = {
           params.countryCode,
         );
       }
+      params.log?.(`[google] ${withSite}/${yielded} have a website`);
     } catch (err) {
       params.log?.(`[google] error: ${(err as Error).message}`);
     } finally {
