@@ -196,10 +196,20 @@ async function runJob(jobId: string, params: JobParams): Promise<void> {
   await Promise.all(
     [...bySource.entries()].map(async ([sourceId, srcTasks]) => {
       const src = getSource(sourceId)!;
+      // Businesses this source already scraped in this job (overlapping queries).
+      const seen = new Set<string>();
+      // Enrichment (website fetches) runs in the background so the scraper
+      // keeps moving; cap how many are in flight.
+      const pending = new Set<Promise<void>>();
+      const saveLead = async (lead: Lead, countryCode: string) => {
+        const enriched = await maybeEnrich(lead, params, countryCode);
+        const inserted = await insertLead(jobId, enriched);
+        if (inserted) emit(jobId, { type: 'lead', lead: enriched });
+      };
       for (const t of srcTasks) {
         if (rj.abort.signal.aborted) break;
         try {
-          for await (let lead of src.search({
+          for await (const lead of src.search({
             query: t.query,
             city: t.place.label,
             region: t.place.region,
@@ -210,11 +220,14 @@ async function runJob(jobId: string, params: JobParams): Promise<void> {
             limit: params.limitPerQuery,
             log: (m) => log('info', m),
             signal: rj.abort.signal,
+            seen,
           })) {
             if (rj.abort.signal.aborted) break;
-            lead = await maybeEnrich(lead, params, t.place.countryCode);
-            const inserted = await insertLead(jobId, lead);
-            if (inserted) emit(jobId, { type: 'lead', lead });
+            const job = saveLead(lead, t.place.countryCode)
+              .catch((err) => log('error', `[${sourceId}] save failed: ${(err as Error).message}`))
+              .finally(() => pending.delete(job));
+            pending.add(job);
+            if (pending.size >= MAX_PENDING_ENRICH) await Promise.race(pending);
             // Optional pacing: pause after each lead (cancellable).
             if (params.delayMs > 0) await sleep(params.delayMs, rj.abort.signal);
           }
@@ -225,11 +238,16 @@ async function runJob(jobId: string, params: JobParams): Promise<void> {
           await progress();
         }
       }
+      await Promise.all(pending);
+      await progress();
     }),
   );
 
   await finish(jobId, rj.abort.signal.aborted ? 'cancelled' : 'done');
 }
+
+/** Max leads per source waiting on website enrichment at once. */
+const MAX_PENDING_ENRICH = 25;
 
 async function maybeEnrich(lead: Lead, params: JobParams, countryCode: string): Promise<Lead> {
   const wantEnrich = params.enrichEmail || env.ENRICH_EMAIL;

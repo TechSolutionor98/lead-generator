@@ -2,7 +2,7 @@ import type { BrowserContext, Page } from 'playwright';
 import { newContext } from '../browser.js';
 import { env } from '../env.js';
 import { finalizeLead } from '../dedup.js';
-import type { Lead, LeadSource, SearchParams } from '../types.js';
+import { seenKey, type Lead, type LeadSource, type SearchParams } from '../types.js';
 
 /**
  * Yandex Maps — FREE, via a Playwright headless browser over maps.yandex.ru.
@@ -20,6 +20,9 @@ import type { Lead, LeadSource, SearchParams } from '../types.js';
 // These run inside the browser via page.evaluate, where DOM globals exist but
 // the Node tsconfig has no DOM lib. Declare them loosely for type-checking.
 declare const document: any;
+
+/** Parallel tabs used to open org cards. */
+const CARD_TABS = 3;
 
 const SOURCE_ID = 'yandex';
 
@@ -144,12 +147,24 @@ function cleanWebsite(raw?: string): string | undefined {
   }
 }
 
+/** Distinct orgs currently in the list (one card has several snippet nodes). */
+async function countOrgs(page: Page): Promise<number> {
+  return page.evaluate((sel: string) => {
+    const seen: Record<string, boolean> = {};
+    for (const a of Array.from(document.querySelectorAll(sel)) as any[]) {
+      const m = (a.getAttribute('href') || '').match(/\/org\/[^/]+\/\d+/);
+      if (m) seen[m[0]] = true;
+    }
+    return Object.keys(seen).length;
+  }, SEL.orgLink);
+}
+
 async function scrollResults(page: Page, want: number, log?: (m: string) => void): Promise<void> {
   const container = page.locator(SEL.resultsList).first();
   let last = 0;
   let stale = 0;
   for (let i = 0; i < 40 && stale < 4; i++) {
-    const count = await page.locator(SEL.snippet).count();
+    const count = await countOrgs(page);
     if (count >= want) break;
     stale = count === last ? stale + 1 : 0;
     last = count;
@@ -160,7 +175,7 @@ async function scrollResults(page: Page, want: number, log?: (m: string) => void
     }
     await sleep(jitter(650, 1200));
   }
-  log?.(`[yandex] loaded ${await page.locator(SEL.snippet).count()} snippets`);
+  log?.(`[yandex] loaded ${await countOrgs(page)} businesses`);
 }
 
 export const yandexSource: LeadSource = {
@@ -215,30 +230,41 @@ export const yandexSource: LeadSource = {
         return;
       }
 
-      for (const s of snippets) {
-        if (params.signal?.aborted || yielded >= params.limit) break;
+      // Skip businesses already scraped by an earlier query of this job.
+      const todo = snippets.filter((s) => {
+        if (!params.seen) return true;
+        const k = seenKey(s.name, s.address);
+        if (params.seen.has(k)) return false;
+        params.seen.add(k);
+        return true;
+      });
+      if (todo.length < snippets.length) {
+        params.log?.(`[yandex] skipping ${snippets.length - todo.length} already-collected orgs`);
+      }
+
+      // Open org cards in a few parallel tabs (kept small to avoid captchas).
+      const tabs = [page, ...(await Promise.all(Array.from({ length: CARD_TABS - 1 }, () => context!.newPage())))];
+      let captcha = false;
+
+      const readOne = async (tab: Page, s: (typeof todo)[number]): Promise<Lead> => {
         const { rating, reviews } = parseRating(s.ratingText);
         const orgUrl = 'https://yandex.ru' + s.href!.replace(/\/(gallery|reviews|photos)\/?$/, '/');
-
-        // Open the org card to get phone + website.
         let phone: string | undefined;
         let website: string | undefined;
         try {
-          await page.goto(orgUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-          await sleep(jitter(900, 1700));
-          if (await hasCaptcha(page)) {
-            params.log?.('[yandex] captcha mid-run — stopping query.');
-            break;
+          await tab.goto(orgUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+          await sleep(jitter(700, 1300));
+          if (await hasCaptcha(tab)) {
+            captcha = true;
+          } else {
+            const card = await readCard(tab);
+            phone = card.phone;
+            website = cleanWebsite(card.website);
           }
-          const card = await readCard(page);
-          phone = card.phone;
-          website = cleanWebsite(card.website);
         } catch (err) {
           params.log?.(`[yandex] card failed (${s.name}): ${(err as Error).message}`);
         }
-
-        yielded += 1;
-        yield finalizeLead(
+        return finalizeLead(
           {
             source: SOURCE_ID,
             name: s.name!,
@@ -254,6 +280,18 @@ export const yandexSource: LeadSource = {
           },
           params.countryCode,
         );
+      };
+
+      for (let i = 0; i < todo.length; i += tabs.length) {
+        if (params.signal?.aborted || yielded >= params.limit || captcha) break;
+        const batch = todo.slice(i, i + tabs.length);
+        const leads = await Promise.all(batch.map((s, j) => readOne(tabs[j], s)));
+        for (const lead of leads) {
+          if (yielded >= params.limit) break;
+          yielded += 1;
+          yield lead;
+        }
+        if (captcha) params.log?.('[yandex] captcha mid-run — stopping query.');
       }
     } catch (err) {
       params.log?.(`[yandex] error: ${(err as Error).message}`);

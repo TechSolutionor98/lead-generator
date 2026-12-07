@@ -63,6 +63,17 @@ export interface SearchParams {
   log?: (message: string) => void;
   /** Optional: an AbortSignal so long scrapes can be cancelled. */
   signal?: AbortSignal;
+  /**
+   * Optional: businesses this job already scraped (see seenKey). Sources skip
+   * them so overlapping queries don't re-open the same place pages.
+   */
+  seen?: Set<string>;
+}
+
+/** Stable key for "same business" across queries of one job. */
+export function seenKey(name?: string, address?: string): string {
+  const norm = (s?: string) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return `${norm(name)}|${norm(address)}`;
 }
 
 /**

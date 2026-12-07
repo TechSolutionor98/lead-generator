@@ -2,7 +2,7 @@ import type { BrowserContext, Page } from 'playwright';
 import { newContext } from '../browser.js';
 import { finalizeLead, extractPhone } from '../dedup.js';
 import { countryMeta } from '../country.js';
-import type { Lead, LeadSource, SearchParams } from '../types.js';
+import { seenKey, type Lead, type LeadSource, type SearchParams } from '../types.js';
 
 /**
  * Google Maps — FREE, via a Playwright headless browser over google.com/maps.
@@ -20,6 +20,9 @@ import type { Lead, LeadSource, SearchParams } from '../types.js';
 
 // Runs inside the browser via page.evaluate; declare DOM globals loosely.
 declare const document: any;
+
+/** Parallel tabs used to open place pages. */
+const PLACE_TABS = 4;
 
 const SOURCE_ID = 'google';
 
@@ -234,34 +237,40 @@ export const googleSource: LeadSource = {
         return;
       }
 
-      // Second tab for place pages, so the results feed stays loaded.
-      const detail = await context.newPage();
+      // Skip businesses already scraped by an earlier query of this job.
+      const todo = cards.filter((c) => {
+        if (!params.seen) return true;
+        const k = seenKey(c.name, c.address);
+        if (params.seen.has(k)) return false;
+        params.seen.add(k);
+        return true;
+      });
+      if (todo.length < cards.length) {
+        params.log?.(`[google] skipping ${cards.length - todo.length} already-collected places`);
+      }
+
+      // Place pages open in parallel tabs, so the results feed stays loaded.
+      const tabs = await Promise.all(Array.from({ length: PLACE_TABS }, () => context!.newPage()));
       let withSite = 0;
 
-      for (const c of cards) {
-        if (params.signal?.aborted || yielded >= params.limit) break;
-
-        // The feed card has no website — open the place page to get it (it's what
-        // email enrichment needs), plus a cleaner phone.
+      const readOne = async (tab: Page, c: Snippet): Promise<Lead> => {
+        // The feed card has no website — the place page has it (email enrichment
+        // needs it), plus a cleaner phone.
         let website: string | undefined;
         let phoneText: string | undefined;
         if (c.href) {
           try {
-            ({ website, phoneText } = await readPlace(detail, c.href));
+            ({ website, phoneText } = await readPlace(tab, c.href));
             if (website) withSite += 1;
           } catch {
             /* keep the card data */
           }
-          await sleep(jitter(400, 900));
         }
-
-        yielded += 1;
-        yield finalizeLead(
+        return finalizeLead(
           {
             source: SOURCE_ID,
             name: c.name!,
             category: c.category,
-            // Pull the phone from the card text, validated for this country.
             phone: extractPhone(phoneText, params.countryCode) ?? extractPhone(c.rawText, params.countryCode),
             website,
             address: c.address,
@@ -273,6 +282,17 @@ export const googleSource: LeadSource = {
           },
           params.countryCode,
         );
+      };
+
+      for (let i = 0; i < todo.length; i += tabs.length) {
+        if (params.signal?.aborted || yielded >= params.limit) break;
+        const batch = todo.slice(i, i + tabs.length);
+        const leads = await Promise.all(batch.map((c, j) => readOne(tabs[j], c)));
+        for (const lead of leads) {
+          if (yielded >= params.limit) break;
+          yielded += 1;
+          yield lead;
+        }
       }
       params.log?.(`[google] ${withSite}/${yielded} have a website`);
     } catch (err) {

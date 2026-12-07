@@ -12,7 +12,7 @@ import type { Lead } from './types.js';
  */
 
 // Dedicated, gentle queue so enrichment never floods a single small site.
-const enrichQueue = new PQueue({ concurrency: 3, interval: 1000, intervalCap: 5 });
+const enrichQueue = new PQueue({ concurrency: 8, interval: 1000, intervalCap: 12 });
 
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 
@@ -26,7 +26,7 @@ const FALLBACK_PATHS = ['/contacts', '/contact', '/kontakty', '/contacts/', '/ab
 /** Link text / href that points at a contacts-like page. */
 const CONTACT_LINK = /(contact|kontakt|контакт|about|o-kompanii|о компании|о нас|rekvizit|реквизит|company|svyaz|связ)/i;
 
-const MAX_PAGES = 7;
+const MAX_PAGES = 5;
 
 /** Decode Cloudflare's email protection (data-cfemail="hex"). */
 function decodeCfEmail(hex: string): string | undefined {
@@ -92,7 +92,7 @@ async function getHtml(url: string): Promise<string | undefined> {
   try {
     const res = await http.get<string>(url, {
       responseType: 'text',
-      timeout: 10_000,
+      timeout: 7_000,
       maxRedirects: 5,
       headers: { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'ru,en;q=0.8' },
       validateStatus: () => true,
