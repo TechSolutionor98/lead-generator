@@ -1,4 +1,4 @@
 [
-  { "username": "admin", "password": "change-me", "name": "Administrator" },
-  { "username": "sales", "password": "change-me", "name": "Sales Team" }
+  { "email": "admin@yourcompany.com", "password": "change-me-please", "name": "Administrator", "role": "admin" },
+  { "email": "sales@yourcompany.com", "password": "change-me-please", "name": "Sales Team", "role": "user" }
 ]

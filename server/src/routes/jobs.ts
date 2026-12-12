@@ -7,6 +7,7 @@ import { sourceList } from '../sources/index.js';
 import { listCountries, regionsFor, citiesFor } from '../locations.js';
 import { DbNotConfiguredError } from '../mongo.js';
 import type { JobEvent } from '../types.js';
+import { logActivity } from '../activity.js';
 
 export const jobsRouter = Router();
 
@@ -123,7 +124,7 @@ jobsRouter.post(
       res.status(400).json({ error: 'invalid input', details: parsed.error.flatten() });
       return;
     }
-    const job = await startJob(parsed.data);
+    const job = await startJob(parsed.data, { email: req.user!.email, name: req.user!.name });
     res.status(201).json({ id: job.id, status: job.status });
   }),
 );
@@ -259,10 +260,20 @@ jobsRouter.get(
     // Build the file first, then mark these leads as exported so they are never
     // shown or exported again (exporting "consumes" them).
     const exportIds = rows.map((r) => r.id);
+    const recordExport = () =>
+      logActivity('export', { email: req.user!.email, name: req.user!.name }, {
+        jobId: job.id,
+        format,
+        scope: ids?.length ? 'selected' : 'all',
+        count: rows.length,
+        areas: Object.keys(job.counts.byCity ?? {}),
+        queries: job.params.queries,
+      });
 
     if (format === 'csv') {
       const csv = buildCsv(leads);
       await markExported(exportIds);
+      await recordExport();
       res.set({
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="grableads-${stamp}.csv"`,
@@ -274,6 +285,7 @@ jobsRouter.get(
 
     const xlsx = await buildXlsx(leads);
     await markExported(exportIds);
+    await recordExport();
     res.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="grableads-${stamp}.xlsx"`,

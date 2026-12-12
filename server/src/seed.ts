@@ -15,20 +15,26 @@ import type { UserDoc } from './mongo.js';
  *
  * File format (array):
  *   [
- *     { "username": "admin", "password": "secret", "name": "Admin" },
- *     { "username": "sales", "password": "..."                      }
+ *     { "email": "admin@company.com", "password": "secret", "name": "Admin", "role": "admin" },
+ *     { "email": "sales@company.com", "password": "...",   "name": "Sales" }
  *   ]
  *
+ * role is "admin" (sees everyone's activity history) or "user" (default, sees
+ * only their own). There is no signup page: this script is the only way to add
+ * accounts.
+ *
  * Passwords are hashed with bcrypt before storage; the plaintext is never saved.
- * Re-running updates existing users (by username) — safe to run repeatedly.
+ * Re-running updates existing users (by email) — safe to run repeatedly, e.g.
+ * to reset a password or change a role.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 const userSchema = z.object({
-  username: z.string().min(1).trim(),
-  password: z.string().min(1),
+  email: z.string().trim().toLowerCase().email(),
+  password: z.string().min(8, 'password must be at least 8 characters'),
   name: z.string().trim().optional(),
+  role: z.enum(['admin', 'user']).default('user'),
 });
 const fileSchema = z.array(userSchema).min(1, 'provide at least one user');
 
@@ -61,15 +67,16 @@ async function main(): Promise<void> {
   let updated = 0;
 
   for (const u of parsed.data) {
-    const _id = u.username.toLowerCase();
+    const _id = u.email;
     const passwordHash = await hashPassword(u.password);
     const now = new Date().toISOString();
     const res = await col.updateOne(
       { _id },
       {
         $set: {
-          username: u.username,
+          email: u.email,
           name: u.name ?? null,
+          role: u.role,
           passwordHash,
         } satisfies Partial<UserDoc>,
         $setOnInsert: { createdAt: now },
@@ -78,7 +85,7 @@ async function main(): Promise<void> {
     );
     if (res.upsertedCount === 1) created++;
     else updated++;
-    console.log(`  • ${u.username}  (${res.upsertedCount === 1 ? 'created' : 'updated'})`);
+    console.log(`  • ${u.email} [${u.role}]  (${res.upsertedCount === 1 ? 'created' : 'updated'})`);
   }
 
   console.log(`\n✅ Seed complete: ${created} created, ${updated} updated.`);

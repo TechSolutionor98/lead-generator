@@ -19,6 +19,7 @@ import ResultsTable from './components/ResultsTable';
 import ExportBar from './components/ExportBar';
 import AvitoImport from './components/AvitoImport';
 import Login from './components/Login';
+import History from './components/History';
 
 // Queries are written in plain English; the server auto-translates them into
 // the selected country's search language (e.g. Russian for Russia) before
@@ -57,6 +58,8 @@ export default function App() {
     logout();
     setUser(null);
   };
+
+  const [tab, setTab] = useState<'collect' | 'history'>('collect');
 
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [countries, setCountries] = useState<Country[]>([]);
@@ -209,6 +212,23 @@ export default function App() {
     void refreshLeads(id, 1);
   };
 
+  /** Open a past run (from History) in the results view. */
+  const openJob = (id: string) => {
+    unsubRef.current?.();
+    setLogs([{ level: 'info', message: `Showing results of a previous run (${id})` }]);
+    setLeads([]);
+    setTotal(0);
+    setSelected(new Set());
+    setSearch('');
+    setPage(1);
+    setRunning(false);
+    setProgress({ done: 0, total: 0 });
+    setJobId(id);
+    setTab('collect');
+    // Still running? This stream keeps the view live; if finished it just ends.
+    unsubRef.current = subscribeJob(id, (e) => onEvent(id, e));
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   // Auth gate: show a spinner while validating, then the login screen if needed.
@@ -228,20 +248,47 @@ export default function App() {
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-gray-800 dark:bg-gray-900/90">
         <div className="mx-auto flex max-w-7xl items-center justify-between">
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-xl font-bold tracking-tight">
-              Grab<span className="text-indigo-600 dark:text-indigo-400">Leads</span>
-            </span>
-            <span className="hidden text-xs text-gray-400 sm:inline">
-              Russian B2B lead finder · for grabatoz.ae
-            </span>
+          <div className="flex items-center gap-5">
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-xl font-bold tracking-tight">
+                Grab<span className="text-indigo-600 dark:text-indigo-400">Leads</span>
+              </span>
+              <span className="hidden text-xs text-gray-400 lg:inline">
+                Russian B2B lead finder · for grabatoz.ae
+              </span>
+            </div>
+            <nav className="flex gap-1 rounded-lg bg-gray-100 p-0.5 text-sm dark:bg-gray-800">
+              {(
+                [
+                  ['collect', 'Collect'],
+                  ['history', user.role === 'admin' ? 'Activity' : 'My history'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setTab(key)}
+                  className={`rounded-md px-3 py-1 font-medium ${
+                    tab === key
+                      ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-gray-100'
+                      : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden rounded-full border border-gray-200 px-2.5 py-0.5 text-[11px] text-gray-500 sm:inline dark:border-gray-700 dark:text-gray-400">
               All results · no filtering
             </span>
-            <span className="text-xs text-gray-500 dark:text-gray-400">
-              {user.name || user.username}
+            <span className="text-xs text-gray-500 dark:text-gray-400" title={user.email}>
+              {user.name || user.email}
+              {user.role === 'admin' && (
+                <span className="ml-1.5 rounded bg-gray-100 px-1 py-0.5 text-[10px] uppercase dark:bg-gray-800">
+                  admin
+                </span>
+              )}
             </span>
             <button
               onClick={signOut}
@@ -253,7 +300,17 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-5 p-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      {tab === 'history' && (
+        <main className="mx-auto max-w-7xl p-4">
+          <History user={user} onOpenJob={openJob} />
+        </main>
+      )}
+
+      <main
+        className={`mx-auto grid max-w-7xl grid-cols-1 gap-5 p-4 lg:grid-cols-[320px_minmax(0,1fr)] ${
+          tab === 'collect' ? '' : 'hidden'
+        }`}
+      >
         {/* Left: controls */}
         <aside className="flex flex-col gap-5">
           <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900">

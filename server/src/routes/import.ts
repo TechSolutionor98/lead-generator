@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { logActivity } from '../activity.js';
 import multer from 'multer';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
@@ -93,7 +94,7 @@ async function handleImport(req: Request, res: Response): Promise<void> {
       limitPerQuery: 0,
       enrichEmail: false,
       delayMs: 0,
-    });
+    }, { email: req.user!.email, name: req.user!.name });
   }
 
   let leads;
@@ -112,6 +113,14 @@ async function handleImport(req: Request, res: Response): Promise<void> {
   const counts = await computeCounts(jobId);
   await saveJobCounts(jobId, counts);
   await setJobStatus(jobId, 'done');
+
+  await logActivity('import', { email: req.user!.email, name: req.user!.name }, {
+    jobId,
+    fileName: req.file.originalname,
+    parsed: leads.length,
+    inserted,
+    areas: [defaultCity],
+  });
 
   res.status(201).json({ id: jobId, parsed: leads.length, inserted, counts });
 }

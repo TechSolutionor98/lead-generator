@@ -80,6 +80,28 @@ Prefer a **local MongoDB**? Set `MONGODB_URI=mongodb://localhost:27017` instead.
 > If `MONGODB_URI` is left blank, the app still loads but collecting/exporting
 > returns a clear "configure MONGODB_URI" message until you set it.
 
+### Login accounts (email + password, no signup)
+
+There is no signup page; an admin creates accounts with the seed script. Copy
+`server/seed-users.example.json` to `server/seed-users.json` (git-ignored), edit
+it, then run `npm --workspace server run seed`:
+
+```json
+[
+  { "email": "admin@yourcompany.com", "password": "at-least-8-chars", "name": "Admin", "role": "admin" },
+  { "email": "sales@yourcompany.com", "password": "at-least-8-chars", "name": "Sales" }
+]
+```
+
+Re-running it updates existing accounts (reset a password, change a role). Set a
+long random `JWT_SECRET` in `.env`.
+
+**Activity history.** Every login, search (queries, areas, sources, leads found
+per area), export (format, rows) and Avito import is saved in the `activity`
+collection. **Admins** see everyone's activity plus a per-user summary on the
+*Activity* tab; **users** see only their own on *My history*. "View leads" on a
+past search reopens its results (rows already exported stay hidden).
+
 Open **http://localhost:5173**, pick sources + cities, keep the prefilled
 queries, and click **Start collecting**. Export with the CSV / Excel buttons.
 

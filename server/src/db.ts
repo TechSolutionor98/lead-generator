@@ -47,7 +47,11 @@ export async function setGeoCache(key: string, g: GeoBox): Promise<void> {
 // Jobs
 // ---------------------------------------------------------------------------
 
-export async function createJob(id: string, params: JobParams): Promise<Job> {
+export async function createJob(
+  id: string,
+  params: JobParams,
+  createdBy?: { email: string; name?: string | null },
+): Promise<Job> {
   const ts = nowIso();
   const counts = emptyCounts();
   const col = await jobsCol();
@@ -57,6 +61,7 @@ export async function createJob(id: string, params: JobParams): Promise<Job> {
     params,
     counts,
     error: null,
+    createdBy: createdBy ?? null,
     createdAt: ts,
     updatedAt: ts,
   });

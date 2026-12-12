@@ -11,6 +11,7 @@ import {
   getJob,
 } from './db.js';
 import { enrichLead } from './enrich.js';
+import { logSearchStarted, logSearchFinished, type Actor } from './activity.js';
 import { resolveGeo } from './geocode.js';
 import { translateQuery } from './translate.js';
 import { countryMeta } from './country.js';
@@ -79,9 +80,10 @@ export function cancelJob(jobId: string): void {
 }
 
 /** Create a job row + kick off async processing. */
-export async function startJob(params: JobParams): Promise<Job> {
+export async function startJob(params: JobParams, actor: Actor): Promise<Job> {
   const id = nanoid(12);
-  const job = await createJob(id, params);
+  const job = await createJob(id, params, actor);
+  await logSearchStarted(actor, id, params);
   // Run without blocking the request; surface any late failure to the client.
   void runJob(id, params).catch((err) => {
     const message = (err as Error).message;
@@ -89,6 +91,9 @@ export async function startJob(params: JobParams): Promise<Job> {
     emit(id, { type: 'error', message });
     busFor(id).done = true;
     void setJobStatus(id, 'error', message).catch(() => undefined);
+    void computeCounts(id)
+      .then((c) => logSearchFinished(id, 'error', c))
+      .catch(() => undefined);
   });
   return job;
 }
@@ -263,6 +268,7 @@ async function finish(jobId: string, status: 'done' | 'cancelled' | 'error'): Pr
   const counts = await computeCounts(jobId);
   await saveJobCounts(jobId, counts);
   await setJobStatus(jobId, status);
+  await logSearchFinished(jobId, status, counts);
   emit(jobId, { type: 'done', counts });
   const rj = busFor(jobId);
   rj.done = true;

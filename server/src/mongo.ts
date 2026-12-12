@@ -21,6 +21,8 @@ export interface JobDoc {
   params: JobParams;
   counts: JobCounts;
   error?: string | null;
+  /** Who started this run (email + display name). Absent on older jobs. */
+  createdBy?: { email: string; name?: string | null } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,18 +58,55 @@ export interface LeadDoc {
   exportedAt?: string | null; // ISO — when exported; once set, hidden from views
 }
 
+export type UserRole = 'admin' | 'user';
+
 /**
- * A login account. `_id` is the lowercased username (so lookups are exact and
- * usernames are unique). Only business/app users — created via the seed script,
- * never a public signup. The password is stored as a bcrypt hash only.
+ * A login account. `_id` is the lowercased email (so lookups are exact and
+ * emails are unique). Created by an admin via the seed script — there is no
+ * public signup. The password is stored as a bcrypt hash only.
  */
 export interface UserDoc {
-  _id: string; // lowercased username
-  username: string; // display form of the username
+  _id: string; // lowercased email
+  email: string;
   name?: string | null;
+  role: UserRole;
   passwordHash: string;
   createdAt: string;
   lastLoginAt?: string | null;
+  /** Legacy (pre-email) accounts only. */
+  username?: string;
+}
+
+export type ActivityType = 'login' | 'search' | 'export' | 'import';
+
+/**
+ * One entry in the activity history: who did what, when. Search entries are
+ * created when a run starts and updated with the result when it finishes.
+ */
+export interface ActivityDoc {
+  _id: string;
+  type: ActivityType;
+  userEmail: string;
+  userName?: string | null;
+  at: string; // ISO
+  jobId?: string | null;
+  // search
+  queries?: string[];
+  sources?: string[];
+  areas?: string[];
+  status?: string;
+  leadsFound?: number;
+  leadsByArea?: Record<string, number>;
+  leadsBySource?: Record<string, number>;
+  finishedAt?: string | null;
+  // export
+  format?: string;
+  scope?: 'all' | 'selected';
+  count?: number;
+  // import
+  fileName?: string;
+  parsed?: number;
+  inserted?: number;
 }
 
 /** A cached geocoder result, keyed by the place string. */
@@ -126,6 +165,12 @@ async function ensureIndexes(db: Db): Promise<void> {
     { key: { exportedAt: 1 } },
   ]);
   await db.collection<JobDoc>('jobs').createIndexes([{ key: { createdAt: -1 } }]);
+  await db.collection<ActivityDoc>('activity').createIndexes([
+    { key: { at: -1 } },
+    { key: { userEmail: 1, at: -1 } },
+    { key: { type: 1, at: -1 } },
+    { key: { jobId: 1 } },
+  ]);
 }
 
 export async function jobs(): Promise<Collection<JobDoc>> {
@@ -139,6 +184,10 @@ export async function geoCache(): Promise<Collection<GeoDoc>> {
 }
 export async function users(): Promise<Collection<UserDoc>> {
   return (await getDb()).collection<UserDoc>('users');
+}
+
+export async function activity(): Promise<Collection<ActivityDoc>> {
+  return (await getDb()).collection<ActivityDoc>('activity');
 }
 
 /** True if a connection string is configured (not whether it actually works). */

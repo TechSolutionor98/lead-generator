@@ -80,16 +80,17 @@ async function json<T>(res: Response): Promise<T> {
 // --- Authentication ---------------------------------------------------------
 
 export interface AuthUser {
-  username: string;
+  email: string;
   name?: string | null;
+  role: 'admin' | 'user';
 }
 
-/** Log in with username + password; stores the token on success. */
-export async function login(username: string, password: string): Promise<AuthUser> {
+/** Log in with email + password; stores the token on success. */
+export async function login(email: string, password: string): Promise<AuthUser> {
   const res = await fetch(api('/api/auth/login'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ email, password }),
   });
   const data = await json<{ token: string; user: AuthUser }>(res);
   setToken(data.token);
@@ -276,4 +277,73 @@ export async function importAvito(
   fd.append('city', city);
   if (jobId) fd.append('jobId', jobId);
   return json(await authFetch('/api/import/avito', { method: 'POST', body: fd }));
+}
+
+// --- Activity history -------------------------------------------------------
+
+export type ActivityType = 'login' | 'search' | 'export' | 'import';
+
+export interface ActivityItem {
+  id: string;
+  type: ActivityType;
+  userEmail: string;
+  userName?: string | null;
+  at: string;
+  jobId?: string | null;
+  queries?: string[];
+  sources?: string[];
+  areas?: string[];
+  status?: string;
+  leadsFound?: number;
+  leadsByArea?: Record<string, number>;
+  leadsBySource?: Record<string, number>;
+  finishedAt?: string | null;
+  format?: string;
+  scope?: 'all' | 'selected';
+  count?: number;
+  fileName?: string;
+  parsed?: number;
+  inserted?: number;
+}
+
+export interface ActivityPage {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  items: ActivityItem[];
+}
+
+export async function getActivity(q: {
+  page?: number;
+  pageSize?: number;
+  type?: ActivityType | '';
+  user?: string;
+  q?: string;
+}): Promise<ActivityPage> {
+  const params = new URLSearchParams();
+  if (q.page) params.set('page', String(q.page));
+  if (q.pageSize) params.set('pageSize', String(q.pageSize));
+  if (q.type) params.set('type', q.type);
+  if (q.user) params.set('user', q.user);
+  if (q.q) params.set('q', q.q);
+  return json(await authFetch(`/api/activity?${params.toString()}`));
+}
+
+export interface UserSummary {
+  email: string;
+  name: string | null;
+  role: 'admin' | 'user';
+  searches: number;
+  leadsFound: number;
+  exports: number;
+  leadsExported: number;
+  logins: number;
+  lastActive: string | null;
+}
+
+/** Per-user totals (admins only). */
+export async function getActivitySummary(): Promise<UserSummary[]> {
+  const data = await json<{ users: UserSummary[] }>(await authFetch('/api/activity/summary'));
+  return data.users;
 }

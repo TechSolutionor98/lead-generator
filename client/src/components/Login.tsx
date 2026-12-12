@@ -3,7 +3,7 @@ import { login, type AuthUser } from '../api';
 
 /** Full-screen login gate. There is no signup — accounts come from the seed. */
 export default function Login({ onLoggedIn }: { onLoggedIn: (user: AuthUser) => void }) {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -14,7 +14,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: (user: AuthUser) => 
     setError(null);
     setBusy(true);
     try {
-      const user = await login(username.trim(), password);
+      const user = await login(email.trim(), password);
       onLoggedIn(user);
     } catch (err) {
       setError((err as Error).message || 'Login failed');
@@ -30,7 +30,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: (user: AuthUser) => 
           <span className="text-2xl font-bold tracking-tight">
             Grab<span className="text-indigo-600 dark:text-indigo-400">Leads</span>
           </span>
-          <p className="mt-1 text-xs text-gray-400">Sign in to continue</p>
+          <p className="mt-1 text-xs text-gray-400">Sign in with your work email</p>
         </div>
 
         <form
@@ -38,12 +38,13 @@ export default function Login({ onLoggedIn }: { onLoggedIn: (user: AuthUser) => 
           className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900"
         >
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-300">Username</span>
+            <span className="font-medium text-gray-700 dark:text-gray-300">Email</span>
             <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               autoFocus
-              autoComplete="username"
+              autoComplete="email"
               required
               className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none dark:border-gray-700 dark:bg-gray-800"
             />
@@ -75,6 +76,9 @@ export default function Login({ onLoggedIn }: { onLoggedIn: (user: AuthUser) => 
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        <p className="mt-4 text-center text-xs text-gray-400">
+          No account? Ask your administrator to create one.
+        </p>
       </div>
     </div>
   );

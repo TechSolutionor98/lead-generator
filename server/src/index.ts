@@ -3,6 +3,7 @@ import { env } from './env.js';
 import { jobsRouter } from './routes/jobs.js';
 import { importRouter } from './routes/import.js';
 import { authRouter } from './routes/auth.js';
+import { activityRouter } from './routes/activity.js';
 import { requireAuth } from './auth.js';
 import { closeBrowser } from './browser.js';
 import { usingProxy } from './http.js';
@@ -36,6 +37,7 @@ app.use('/api', authRouter);
 // Everything below requires a valid login token.
 app.use('/api', requireAuth, jobsRouter);
 app.use('/api', requireAuth, importRouter);
+app.use('/api', requireAuth, activityRouter);
 
 // Centralized error handler (e.g. multer file-size errors).
 app.use(

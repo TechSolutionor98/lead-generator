@@ -2,13 +2,14 @@ import type { NextFunction, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from './env.js';
+import type { UserRole } from './mongo.js';
 
 /**
  * Authentication helpers: password hashing, JWT sign/verify, and an Express
  * middleware that guards protected routes.
  *
- * Login-only: there is no public signup. Accounts are created out-of-band by the
- * seed script (`npm run seed`). The client logs in and receives a JWT, which it
+ * Login-only (email + password): there is no public signup. Accounts are
+ * created by an admin with the seed script (`npm run seed`). The client logs in and receives a JWT, which it
  * sends on every subsequent request as `Authorization: Bearer <token>` (or, for
  * the SSE stream which cannot set headers, as `?access_token=<token>`).
  */
@@ -16,9 +17,10 @@ import { env } from './env.js';
 const BCRYPT_ROUNDS = 10;
 
 export interface TokenPayload {
-  sub: string; // user _id (lowercased username)
-  username: string;
+  sub: string; // user _id (lowercased email)
+  email: string;
   name?: string | null;
+  role: UserRole;
 }
 
 /** Hash a plaintext password for storage. */
@@ -44,9 +46,10 @@ export function verifyToken(token: string): TokenPayload | null {
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET);
     if (typeof decoded === 'string') return null;
-    const { sub, username, name } = decoded as jwt.JwtPayload & Partial<TokenPayload>;
-    if (!sub || !username) return null;
-    return { sub, username, name: name ?? null };
+    const { sub, email, name, role } = decoded as jwt.JwtPayload & Partial<TokenPayload>;
+    // Tokens from the old username login have no email: force a fresh login.
+    if (!sub || !email) return null;
+    return { sub, email, name: name ?? null, role: role === 'admin' ? 'admin' : 'user' };
   } catch {
     return null;
   }
@@ -85,5 +88,14 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   req.user = payload;
+  next();
+}
+
+/** Express middleware (after requireAuth): admins only, else 403. */
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (req.user?.role !== 'admin') {
+    res.status(403).json({ error: 'Admins only.' });
+    return;
+  }
   next();
 }
